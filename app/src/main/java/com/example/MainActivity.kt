@@ -7,8 +7,10 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,6 +114,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
@@ -197,10 +200,27 @@ fun WashAppRoot() {
     val attendanceLogs by viewModel.attendanceLogsState.collectAsStateWithLifecycle()
     val isLiveTrackingActive by viewModel.isLiveTrackingActive.collectAsStateWithLifecycle()
     val trackerHealth by viewModel.trackerHealth.collectAsStateWithLifecycle()
+    val outOfRadiusAlert by viewModel.outOfRadiusAlert.collectAsStateWithLifecycle()
+    val attendanceSuccessAlert by viewModel.attendanceSuccessAlert.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var currentScreenState by remember { mutableStateOf(AppScreenState.WELCOME) }
+    var permissionBump by remember { mutableStateOf(0) }
+    var requestedAutoDriverPerm by remember { mutableStateOf(false) }
+
+    val autoDriverPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            permissionBump++
+        } else {
+            viewModel.setLiveTrackingActive(false, isUserAction = false)
+            viewModel.showMessage("Izin lokasi diperlukan agar tracking Sopir otomatis aktif di jam kerja.")
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMessage) {
@@ -222,8 +242,14 @@ fun WashAppRoot() {
         }
     }
 
-    // Tracker GPS Live untuk Sopir / Petugas saat mode live diaktifkan
-    DisposableEffect(isLoggedIn, isLiveTrackingActive) {
+    LaunchedEffect(isLoggedIn) {
+        if (!isLoggedIn) {
+            requestedAutoDriverPerm = false
+        }
+    }
+
+    // Tracker GPS Live otomatis untuk Sopir saat jam kerja / saat mode live aktif
+    DisposableEffect(isLoggedIn, isLiveTrackingActive, permissionBump) {
         if (!isLoggedIn || !isLiveTrackingActive) {
             onDispose {}
         } else {
@@ -236,10 +262,36 @@ fun WashAppRoot() {
                 Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
             if (!hasFine && !hasCoarse) {
-                viewModel.setLiveTrackingActive(false)
+                if (!requestedAutoDriverPerm) {
+                    requestedAutoDriverPerm = true
+                    autoDriverPermLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                } else {
+                    viewModel.setLiveTrackingActive(false, isUserAction = false)
+                }
                 onDispose {}
             } else {
                 val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+                val cts = CancellationTokenSource()
+                @SuppressLint("MissingPermission")
+                runCatching {
+                    fusedClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
+                        .addOnSuccessListener { loc ->
+                            if (loc != null) {
+                                viewModel.sendTrackingPoint(loc.latitude, loc.longitude, silent = true)
+                            } else {
+                                fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
+                                    if (lastLoc != null) {
+                                        viewModel.sendTrackingPoint(lastLoc.latitude, lastLoc.longitude, silent = true)
+                                    }
+                                }
+                            }
+                        }
+                }
                 val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 30_000L)
                     .setMinUpdateIntervalMillis(15_000L)
                     .build()
@@ -254,6 +306,7 @@ fun WashAppRoot() {
                     fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
                 }
                 onDispose {
+                    cts.cancel()
                     fusedClient.removeLocationUpdates(callback)
                 }
             }
@@ -578,6 +631,7 @@ fun WashAppRoot() {
                                         windowState = windowState,
                                         isOfficerRegistered = isOfficerRegistered,
                                         isLiveTrackingActive = isLiveTrackingActive,
+                                        trackerHealth = trackerHealth,
                                         isBusy = isBusy,
                                         onRefreshSheets = { viewModel.refreshFromSheets() },
                                         onOpenAttendance = { navigateDrawerTab(ROUTE_ATTENDANCE) },
@@ -593,6 +647,8 @@ fun WashAppRoot() {
                                         locations = attendanceLocations,
                                         logs = attendanceLogs,
                                         trackerHealth = trackerHealth,
+                                        outOfRadiusAlert = outOfRadiusAlert,
+                                        attendanceSuccessAlert = attendanceSuccessAlert,
                                         isBusy = isBusy,
                                         onRefreshSheets = { viewModel.refreshFromSheets() },
                                         onActivateUid = { uid -> viewModel.activateOfficerUid(uid) },
@@ -601,6 +657,9 @@ fun WashAppRoot() {
                                         onSubmitMorningCheckIn = { loc, lat, lng ->
                                             viewModel.submitMorningCheckIn(loc, lat, lng)
                                         },
+                                        onShowOutOfRadiusAlert = viewModel::showOutOfRadiusAlert,
+                                        onDismissOutOfRadiusAlert = viewModel::dismissOutOfRadiusAlert,
+                                        onDismissAttendanceSuccessAlert = viewModel::dismissAttendanceSuccessAlert,
                                         onSubmitIjinSakit = { jenis, alasan, onDone ->
                                             viewModel.submitIjinSakit(jenis, alasan, onDone)
                                         },

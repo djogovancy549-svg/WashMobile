@@ -183,14 +183,40 @@ data class ProfileSaveResult(
 data class TrackerHealthStatus(
     val isChecking: Boolean = false,
     val isLiveTrackingOn: Boolean = false,
+    val isAutoWorkHoursMode: Boolean = false,
+    val workHoursText: String = "06:00 - 11:00 WITA",
+    val isWithinWorkHours: Boolean = false,
     val appsScriptOnline: Boolean = false,
     val trackingSheetReachable: Boolean = false,
     val gpsReady: Boolean = false,
     val lastSheetRowSummary: String = "Belum dicek",
     val lastSentSummary: String = "Belum ada kiriman pada sesi ini",
     val sentCountThisSession: Int = 0,
-    val statusDetail: String = "Ketuk Cek Tracker untuk memeriksa status koneksi tracker sopir.",
+    val statusDetail: String = "Ketuk Cek Tracker untuk memeriksa status koneksi tracker otomatis.",
     val checkedAtText: String = ""
+)
+
+data class OutOfRadiusAlert(
+    val locationName: String,
+    val distanceMeters: Int,
+    val radiusMeters: Int,
+    val deviceLat: Double,
+    val deviceLng: Double,
+    val targetLat: Double,
+    val targetLng: Double
+) {
+    val excessMeters: Int
+        get() = (distanceMeters - radiusMeters).coerceAtLeast(1)
+}
+
+data class AttendanceSuccessAlert(
+    val officerName: String,
+    val jabatan: String,
+    val locationName: String,
+    val distanceMeters: Int,
+    val radiusMeters: Int,
+    val timeText: String,
+    val syncedToSheet: Boolean
 )
 
 @JsonClass(generateAdapter = true)
@@ -205,11 +231,16 @@ data class AttendanceLocationSetting(
     val openMinute: Int = 0,
     val closeHour: Int = 11,
     val closeMinute: Int = 0,
+    val workEndHour: Int = 11,
+    val workEndMinute: Int = 0,
     val isActive: Boolean = true,
     val fromRemoteSheet: Boolean = false
 ) {
     fun formattedWindow(): String =
         "%02d:%02d - %02d:%02d".format(openHour, openMinute, closeHour, closeMinute)
+
+    fun formattedWorkHours(): String =
+        "%02d:%02d - %02d:%02d".format(openHour, openMinute, workEndHour, workEndMinute)
 }
 
 @JsonClass(generateAdapter = true)

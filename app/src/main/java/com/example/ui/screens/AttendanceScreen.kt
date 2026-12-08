@@ -8,6 +8,8 @@ import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccessTime
@@ -40,8 +43,10 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,19 +73,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import com.example.R
 import com.example.data.model.AttendanceLocationSetting
 import com.example.data.model.AttendanceLog
 import com.example.data.model.AttendanceRecordType
+import com.example.data.model.AttendanceSuccessAlert
 import com.example.data.model.AttendanceWindowPhase
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
+import com.example.data.model.OutOfRadiusAlert
 import com.example.data.model.SanitationCatalog
 import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
@@ -105,12 +120,17 @@ fun AttendanceScreen(
     locations: List<AttendanceLocationSetting>,
     logs: List<AttendanceLog>,
     trackerHealth: TrackerHealthStatus,
+    outOfRadiusAlert: OutOfRadiusAlert?,
+    attendanceSuccessAlert: AttendanceSuccessAlert?,
     isBusy: Boolean,
     onRefreshSheets: () -> Unit,
     onActivateUid: (String) -> Unit,
     onEvaluateWindow: (AttendanceLocationSetting, String, List<AttendanceLog>) -> AttendanceWindowState,
     onCalculateDistance: (Double, Double, Double, Double) -> Int,
     onSubmitMorningCheckIn: (AttendanceLocationSetting, Double, Double) -> Unit,
+    onShowOutOfRadiusAlert: (OutOfRadiusAlert) -> Unit,
+    onDismissOutOfRadiusAlert: () -> Unit,
+    onDismissAttendanceSuccessAlert: () -> Unit,
     onSubmitIjinSakit: (jenis: String, alasan: String, onDone: () -> Unit) -> Unit,
     onSendTracking: (Double, Double) -> Unit,
     onToggleLiveTracking: (Boolean) -> Unit,
@@ -622,6 +642,59 @@ fun AttendanceScreen(
                             }
                         }
 
+                        if (currentDistance != null && currentDistance > selectedLocation.radiusMeters && deviceLat != null && deviceLng != null) {
+                            val currentAlert = OutOfRadiusAlert(
+                                locationName = selectedLocation.locationName,
+                                distanceMeters = currentDistance,
+                                radiusMeters = selectedLocation.radiusMeters,
+                                deviceLat = deviceLat!!,
+                                deviceLng = deviceLng!!,
+                                targetLat = selectedLocation.latitude,
+                                targetLng = selectedLocation.longitude
+                            )
+                            Surface(
+                                onClick = { onShowOutOfRadiusAlert(currentAlert) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = roseColor.copy(alpha = 0.12f),
+                                border = BorderStroke(1.2.dp, roseColor.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("inline_out_of_radius_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_asn_office_warning_1796767841377),
+                                        contentDescription = "Peringatan absen di luar radius areal kerja berseragam ASN di ruang kantor modern",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(56.dp)
+                                            .height(74.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = "ABSEN DI LUAR RADIUS AREAL KERJA",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = roseColor,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "Jarak Anda ${currentDistance} m (lebih ${currentAlert.excessMeters} m dari batas ${selectedLocation.radiusMeters} m). Ketuk untuk melihat alasan & solusi.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Primary Morning Check-In Button
                         Button(
                             onClick = {
@@ -758,12 +831,17 @@ fun AttendanceScreen(
                                 }
                                 Column {
                                     Text(
-                                        text = "Pelacak Sopir & Armada",
+                                        text = "Pelacak Otomatis (Sopir & Petugas)",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (trackerActive) "HIDUP • Kirim GPS tiap 30 dtk" else "MATI • Mode manual / standby",
+                                        text = when {
+                                            trackerActive ->
+                                                "HIDUP OTOMATIS (${trackerHealth.workHoursText}) • Tiap 30 dtk"
+                                            else ->
+                                                "STANDBY • Otomatis pukul ${trackerHealth.workHoursText}"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = trackerAccent,
                                         fontWeight = FontWeight.SemiBold
@@ -967,6 +1045,24 @@ fun AttendanceScreen(
 
 
 
+    if (outOfRadiusAlert != null) {
+        OutOfRadiusWarningDialog(
+            alert = outOfRadiusAlert,
+            onRecheckGps = {
+                onDismissOutOfRadiusAlert()
+                requestLocationAndRun(PendingGpsAction.NONE)
+            },
+            onDismiss = onDismissOutOfRadiusAlert
+        )
+    }
+
+    if (attendanceSuccessAlert != null) {
+        AttendanceSuccessDialog(
+            alert = attendanceSuccessAlert,
+            onDismiss = onDismissAttendanceSuccessAlert
+        )
+    }
+
     if (showIjinDialog) {
         IjinSakitDialog(
             isBusy = isBusy,
@@ -1068,8 +1164,407 @@ private fun TrackerStatusChip(
     }
 }
 
+@Composable
+private fun OutOfRadiusWarningDialog(
+    alert: OutOfRadiusAlert,
+    onRecheckGps: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val crimsonDark = Color(0xFF7F1D1D)
+    val crimsonBright = Color(0xFFDC2626)
+    val amberAccent = Color(0xFFF59E0B)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.5.dp, crimsonBright.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp)
+                .testTag("out_of_radius_warning_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header HDR dengan ilustrasi cewek tegas + pita teks peringatan
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    crimsonDark,
+                                    crimsonBright.copy(alpha = 0.85f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(top = 18.dp, start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0xFF1E293B),
+                            border = BorderStroke(2.5.dp, amberAccent),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .width(204.dp)
+                                .height(272.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_asn_office_warning_1796767841377),
+                                contentDescription = "Peringatan tegas petugas berseragam ASN lengkap di ruangan kantor modern",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = crimsonBright,
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.7f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "ABSEN DI LUAR RADIUS AREAL KERJA",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Ringkasan Jarak & Lokasi
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = crimsonBright.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, crimsonBright.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Lokasi Tugas: ${alert.locationName}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Jarak Anda: ${alert.distanceMeters} m • Batas Radius: ${alert.radiusMeters} m (Melebihi ${alert.excessMeters} m)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = crimsonBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "GPS Anda: ${"%.5f".format(alert.deviceLat)}, ${"%.5f".format(alert.deviceLng)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Penjelasan Alasan
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Alasan Penolakan Absen:",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "1. Posisi masih di luar zona kerja (${alert.distanceMeters} m dari titik ${alert.locationName}). Absen masuk hanya diizinkan dalam radius maksimal ${alert.radiusMeters} m demi kedisiplinan dan keakuratan kehadiran.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "2. Sinyal GPS belum akurat atau masih membaca lokasi lama. Jika Anda sudah di lokasi kerja, nyalakan GPS Akurasi Tinggi di ruang terbuka lalu tekan Cek Ulang GPS.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "3. Pastikan sektor/lokasi absen yang dipilih sesuai area tugas Anda, atau ajukan Ijin / Sakit bila ditugaskan di luar titik utama.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("out_of_radius_close_button")
+                    ) {
+                        Text("Tutup")
+                    }
+                    Button(
+                        onClick = onRecheckGps,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = crimsonBright,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(48.dp)
+                            .testTag("out_of_radius_recheck_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GpsFixed,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cek Ulang GPS")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttendanceSuccessDialog(
+    alert: AttendanceSuccessAlert,
+    onDismiss: () -> Unit
+) {
+    val tealDark = Color(0xFF064E3B)
+    val emeraldBright = Color(0xFF10B981)
+    val goldAccent = Color(0xFFF59E0B)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.5.dp, emeraldBright.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp)
+                .testTag("attendance_success_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    tealDark,
+                                    emeraldBright.copy(alpha = 0.85f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(top = 18.dp, start = 16.dp, end = 16.dp, bottom = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0xFF0F172A),
+                            border = BorderStroke(2.5.dp, goldAccent),
+                            shadowElevation = 10.dp,
+                            modifier = Modifier
+                                .width(204.dp)
+                                .height(272.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.img_asn_office_success_1796767840368),
+                                contentDescription = "Ucapan terima kasih dan penghargaan petugas ASN di ruang kantor modern",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = emeraldBright,
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ThumbUp,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "TERIMA KASIH • ABSEN BERHASIL",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Lencana Penghargaan Kedisiplinan
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = goldAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WorkspacePremium,
+                            contentDescription = "Penghargaan Kedisiplinan",
+                            tint = goldAccent,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Penghargaan Petugas Disiplin",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = goldAccent
+                            )
+                            Text(
+                                text = "${alert.officerName} • ${alert.jabatan} • Pukul ${alert.timeText} WITA",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Dalam radius ${alert.locationName} (${alert.distanceMeters} m / batas ${alert.radiusMeters} m)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = emeraldBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Ucapan Terima Kasih & Kata Penyemangat
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Terima Kasih & Semangat Bertugas!",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Terima kasih telah hadir tepat waktu di dalam areal kerja ${alert.locationName}. Kehadiran Anda membuktikan komitmen tinggi terhadap kedisiplinan dan tanggung jawab.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Terus semangat bertugas menjaga kebersihan, kenyamanan, dan keindahan lingkungan hari ini. Kerja keras dan dedikasi Anda sangat kami hargai!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (alert.syncedToSheet) {
+                            "Status: Data kehadiran sudah tercatat langsung ke Google Sheet."
+                        } else {
+                            "Status: Tersimpan aman di perangkat (siap disinkronkan ke Google Sheet)."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (alert.syncedToSheet) emeraldBright else goldAccent,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = emeraldBright,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(48.dp)
+                        .testTag("attendance_success_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Siap Bertugas!", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
 private fun isDeviceLocationEnabled(context: Context): Boolean {
     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
     return androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)
 }
+
+
 

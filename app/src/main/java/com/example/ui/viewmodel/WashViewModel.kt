@@ -4,11 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.AttendanceLocationSetting
 import com.example.data.model.AttendanceLog
+import com.example.data.model.AttendanceSuccessAlert
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
+import com.example.data.model.OutOfRadiusAlert
 import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
+import com.example.data.repository.OutOfRadiusAttendanceException
 import com.example.data.repository.WashRepository
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -81,8 +85,16 @@ class WashViewModel(
     private val _isLiveTrackingActive = MutableStateFlow(false)
     val isLiveTrackingActive: StateFlow<Boolean> = _isLiveTrackingActive.asStateFlow()
 
+    private var manualTrackingOverride: Boolean? = null
+
     private val _trackerHealth = MutableStateFlow(TrackerHealthStatus())
     val trackerHealth: StateFlow<TrackerHealthStatus> = _trackerHealth.asStateFlow()
+
+    private val _outOfRadiusAlert = MutableStateFlow<OutOfRadiusAlert?>(null)
+    val outOfRadiusAlert: StateFlow<OutOfRadiusAlert?> = _outOfRadiusAlert.asStateFlow()
+
+    private val _attendanceSuccessAlert = MutableStateFlow<AttendanceSuccessAlert?>(null)
+    val attendanceSuccessAlert: StateFlow<AttendanceSuccessAlert?> = _attendanceSuccessAlert.asStateFlow()
 
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -96,6 +108,14 @@ class WashViewModel(
                 _snackbarMessage.value = err.localizedMessage ?: "Gagal menyinkronkan Google Sheet."
             }
         }
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                if (_isLoggedIn.value) {
+                    syncAutoDriverTrackingForWorkHours(announceChange = true)
+                }
+            }
+        }
     }
 
     fun clearSnackbar() {
@@ -106,14 +126,33 @@ class WashViewModel(
         _snackbarMessage.value = message
     }
 
+    fun showOutOfRadiusAlert(alert: OutOfRadiusAlert) {
+        _outOfRadiusAlert.value = alert
+    }
+
+    fun dismissOutOfRadiusAlert() {
+        _outOfRadiusAlert.value = null
+    }
+
+    fun dismissAttendanceSuccessAlert() {
+        _attendanceSuccessAlert.value = null
+    }
+
     fun loginOfficer(officer: OfficerMember, pin: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.verifyAndLoginOfficer(officer, pin)
             res.fold(
                 onSuccess = {
+                    manualTrackingOverride = null
                     _isLoggedIn.value = true
-                    _snackbarMessage.value = "Selamat datang, ${officer.nama}! Akses data pribadi dibuka."
+                    val autoStarted = syncAutoDriverTrackingForWorkHours(announceChange = false)
+                    val roleTag = if (repository.isDriverRole(officer.jabatan)) "Sopir" else "Petugas"
+                    _snackbarMessage.value = if (autoStarted) {
+                        "Selamat datang, ${officer.nama}! Tracking GPS otomatis ($roleTag) aktif 06:00-11:00 WITA."
+                    } else {
+                        "Selamat datang, ${officer.nama}! Akses data pribadi dibuka."
+                    }
                     onSuccess()
                 },
                 onFailure = { err ->
@@ -125,8 +164,11 @@ class WashViewModel(
     }
 
     fun logoutOfficer() {
+        manualTrackingOverride = null
         _isLiveTrackingActive.value = false
         _trackerHealth.value = TrackerHealthStatus()
+        _outOfRadiusAlert.value = null
+        _attendanceSuccessAlert.value = null
         _isLoggedIn.value = false
         _snackbarMessage.value = "Sesi dikunci & keluar. Masukkan PIN untuk membuka data."
     }
@@ -229,6 +271,9 @@ class WashViewModel(
             _isBusy.value = true
             val res = repository.syncFromEmbeddedSheet()
             _isBusy.value = false
+            if (_isLoggedIn.value) {
+                syncAutoDriverTrackingForWorkHours(announceChange = false)
+            }
             res.fold(
                 onSuccess = { msg -> _snackbarMessage.value = msg },
                 onFailure = { err ->
@@ -242,6 +287,9 @@ class WashViewModel(
         if (_isInitialLoading.value) return
         viewModelScope.launch {
             repository.syncFromEmbeddedSheet()
+            if (_isLoggedIn.value) {
+                syncAutoDriverTrackingForWorkHours(announceChange = false)
+            }
         }
     }
 
@@ -320,11 +368,22 @@ class WashViewModel(
             _isBusy.value = false
             res.fold(
                 onSuccess = { log ->
-                    val statusTag = if (log.syncedToSheet) " & terkirim ke Google Sheet" else " (tersimpan lokal)"
-                    _snackbarMessage.value = "Absen awal berhasil di ${log.targetLocation}$statusTag."
+                    _attendanceSuccessAlert.value = AttendanceSuccessAlert(
+                        officerName = log.officerName,
+                        jabatan = log.jabatan,
+                        locationName = log.targetLocation,
+                        distanceMeters = log.distanceMeters,
+                        radiusMeters = locationSetting.radiusMeters,
+                        timeText = log.timeText,
+                        syncedToSheet = log.syncedToSheet
+                    )
                 },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Gagal mencatat absen awal."
+                    if (err is OutOfRadiusAttendanceException) {
+                        _outOfRadiusAlert.value = err.alert
+                    } else {
+                        _snackbarMessage.value = err.localizedMessage ?: "Gagal mencatat absen awal."
+                    }
                 }
             )
         }
@@ -352,21 +411,85 @@ class WashViewModel(
         }
     }
 
-    fun setLiveTrackingActive(active: Boolean) {
+    private fun syncAutoDriverTrackingForWorkHours(announceChange: Boolean): Boolean {
+        val profile = repository.userProfile.value
+        val roleLabel = if (repository.isDriverRole(profile?.jabatan)) "Sopir" else "Petugas"
+        val primaryLoc = repository.attendanceLocations.value.firstOrNull { it.isActive }
+            ?: repository.attendanceLocations.value.firstOrNull()
+        val workHoursText = "${primaryLoc?.formattedWorkHours() ?: "06:00 - 11:00"} WITA"
+        val withinHours = repository.isWithinDriverWorkHours(primaryLoc)
+
+        val override = manualTrackingOverride
+        if (override != null) {
+            _trackerHealth.value = _trackerHealth.value.copy(
+                isAutoWorkHoursMode = true,
+                workHoursText = workHoursText,
+                isWithinWorkHours = withinHours
+            )
+            return _isLiveTrackingActive.value
+        }
+
+        val prev = _trackerHealth.value
+        return if (withinHours) {
+            val wasOff = !_isLiveTrackingActive.value
+            _isLiveTrackingActive.value = true
+            _trackerHealth.value = prev.copy(
+                isLiveTrackingOn = true,
+                isAutoWorkHoursMode = true,
+                workHoursText = workHoursText,
+                isWithinWorkHours = true,
+                statusDetail = "Tracking Otomatis $roleLabel HIDUP ($workHoursText): lokasi dikirim otomatis tiap 30 detik."
+            )
+            if (wasOff && announceChange) {
+                _snackbarMessage.value = "Memasuki jam tugas ($workHoursText). Tracking GPS $roleLabel aktif otomatis."
+            }
+            true
+        } else {
+            val wasOn = _isLiveTrackingActive.value
+            _isLiveTrackingActive.value = false
+            _trackerHealth.value = prev.copy(
+                isLiveTrackingOn = false,
+                isAutoWorkHoursMode = true,
+                workHoursText = workHoursText,
+                isWithinWorkHours = false,
+                statusDetail = "Di luar jadwal tracking otomatis ($workHoursText). Akan aktif otomatis pada jam 06:00 - 11:00 WITA."
+            )
+            if (wasOn && announceChange) {
+                _snackbarMessage.value = "Jadwal tracking otomatis ($workHoursText) selesai. Pelacak $roleLabel dijeda."
+            }
+            false
+        }
+    }
+
+    fun setLiveTrackingActive(active: Boolean, isUserAction: Boolean = true) {
+        if (isUserAction) {
+            manualTrackingOverride = active
+        }
         _isLiveTrackingActive.value = active
+        val profile = repository.userProfile.value
+        val roleLabel = if (repository.isDriverRole(profile?.jabatan)) "Sopir" else "Petugas"
+        val primaryLoc = repository.attendanceLocations.value.firstOrNull { it.isActive }
+            ?: repository.attendanceLocations.value.firstOrNull()
+        val workHoursText = "${primaryLoc?.formattedWorkHours() ?: "06:00 - 11:00"} WITA"
+        val withinHours = repository.isWithinDriverWorkHours(primaryLoc)
         val current = _trackerHealth.value
         _trackerHealth.value = current.copy(
             isLiveTrackingOn = active,
+            isAutoWorkHoursMode = true,
+            workHoursText = workHoursText,
+            isWithinWorkHours = withinHours,
             statusDetail = if (active) {
-                "Tracker Sopir HIDUP: mengirim koordinat GPS otomatis ke Sheet Tracking tiap 30 detik."
+                "Tracker $roleLabel HIDUP ($workHoursText): mengirim koordinat GPS otomatis ke Sheet Tracking tiap 30 detik."
             } else {
-                "Tracker Sopir dimatikan. Aktifkan lagi saat bertugas di armada."
+                "Tracker $roleLabel dimatikan manual. Aktifkan sakelar untuk melanjutkan pelacakan."
             }
         )
-        _snackbarMessage.value = if (active) {
-            "Tracker Sopir Live DIAKTIFKAN (kirim GPS otomatis tiap 30 detik)."
-        } else {
-            "Tracker Sopir Live DIMATIKAN."
+        if (isUserAction) {
+            _snackbarMessage.value = if (active) {
+                "Tracker $roleLabel Live DIAKTIFKAN (kirim GPS otomatis tiap 30 detik)."
+            } else {
+                "Tracker $roleLabel Live DIMATIKAN."
+            }
         }
     }
 
@@ -374,8 +497,15 @@ class WashViewModel(
         viewModelScope.launch {
             val prev = _trackerHealth.value
             _trackerHealth.value = prev.copy(isChecking = true)
+            val primaryLoc = repository.attendanceLocations.value.firstOrNull { it.isActive }
+                ?: repository.attendanceLocations.value.firstOrNull()
+            val workHoursText = "${primaryLoc?.formattedWorkHours() ?: "06:00 - 11:00"} WITA"
+            val withinHours = repository.isWithinDriverWorkHours(primaryLoc)
             val checked = repository.checkDriverTrackerStatus(
                 isLiveTrackingOn = _isLiveTrackingActive.value,
+                isAutoWorkHoursMode = true,
+                workHoursText = workHoursText,
+                isWithinWorkHours = withinHours,
                 hasLocationPermission = hasLocationPermission,
                 isDeviceGpsEnabled = isDeviceGpsEnabled,
                 lastSentSummary = prev.lastSentSummary,

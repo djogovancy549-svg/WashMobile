@@ -66,6 +66,7 @@ import com.example.data.model.AttendanceWindowPhase
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.BannerSlide
 import com.example.data.model.SanitationCatalog
+import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
 import com.example.ui.components.OfficerAvatar
 import com.example.ui.theme.AquaBright
@@ -81,6 +82,7 @@ fun HomeScreen(
     windowState: AttendanceWindowState,
     isOfficerRegistered: Boolean,
     isLiveTrackingActive: Boolean,
+    trackerHealth: TrackerHealthStatus,
     isBusy: Boolean,
     onRefreshSheets: () -> Unit,
     onOpenAttendance: () -> Unit,
@@ -307,62 +309,72 @@ fun HomeScreen(
                 }
             }
 
-            // Status Tracker Sopir / Armada GPS
-            if (isLiveTrackingActive || profile?.jabatan.equals("Sopir", ignoreCase = true)) {
-                item {
-                    val trackerAccent = if (isLiveTrackingActive) emeraldColor else violetColor
-                    Card(
-                        onClick = onOpenAttendance,
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = trackerAccent.copy(alpha = 0.12f)),
-                        border = BorderStroke(1.dp, trackerAccent.copy(alpha = 0.4f)),
+            // Status Tracker Otomatis Sopir & Petugas (06:00 - 11:00 WITA)
+            item {
+                val trackerAccent = if (isLiveTrackingActive) emeraldColor else violetColor
+                val roleLabel = if (profile?.jabatan?.contains("sopir", ignoreCase = true) == true) {
+                    "Sopir"
+                } else {
+                    "Petugas"
+                }
+                Card(
+                    onClick = onOpenAttendance,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = trackerAccent.copy(alpha = 0.12f)),
+                    border = BorderStroke(1.dp, trackerAccent.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_driver_tracker_card")
+                ) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("home_driver_tracker_card")
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = trackerAccent,
+                            modifier = Modifier.size(44.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = trackerAccent,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.MyLocation,
-                                        contentDescription = null,
-                                        tint = Color.White
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isLiveTrackingActive) "Tracker Sopir: HIDUP (Live)" else "Tracker Sopir: Mati (Siap Cek)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = trackerAccent
-                                )
-                                Text(
-                                    text = if (isLiveTrackingActive) {
-                                        "Mengirim titik GPS otomatis ke Sheet Tracking • Ketuk untuk kelola"
-                                    } else {
-                                        "Ketuk untuk cek koneksi & aktifkan pelacak armada sopir"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = null,
+                                    tint = Color.White
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Buka Tracker",
-                                tint = trackerAccent
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    isLiveTrackingActive ->
+                                        "Tracker Otomatis $roleLabel: HIDUP (${trackerHealth.workHoursText})"
+                                    !trackerHealth.isWithinWorkHours ->
+                                        "Tracker Otomatis $roleLabel: Standby (${trackerHealth.workHoursText})"
+                                    else ->
+                                        "Tracker $roleLabel: Mati (Siap Cek)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = trackerAccent
+                            )
+                            Text(
+                                text = if (isLiveTrackingActive) {
+                                    "Otomatis mengirim titik GPS tiap 30 dtk ke Sheet Tracking • Sesi ini: ${trackerHealth.sentCountThisSession} titik"
+                                } else {
+                                    "Otomatis hidup pukul 06:00 - 11:00 WITA • Ketuk untuk kelola / cek status"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Buka Tracker",
+                            tint = trackerAccent
+                        )
                     }
                 }
             }

@@ -12,6 +12,7 @@ import com.example.data.model.AttendanceRecordType
 import com.example.data.model.AttendanceWindowPhase
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
+import com.example.data.model.OutOfRadiusAlert
 import com.example.data.model.ProfileSaveResult
 import com.example.data.model.SanitationCatalog
 import com.example.data.model.TrackerHealthStatus
@@ -46,6 +47,12 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlin.random.Random
+
+class OutOfRadiusAttendanceException(
+    val alert: OutOfRadiusAlert
+) : IllegalStateException(
+    "Absen di luar radius areal kerja ${alert.locationName} (${alert.distanceMeters} m / batas ${alert.radiusMeters} m)."
+)
 
 class WashRepository(
     context: Context,
@@ -123,10 +130,15 @@ class WashRepository(
                     openMinute = WashSheetConfig.ABSEN_START_MINUTE,
                     closeHour = WashSheetConfig.ABSEN_END_HOUR,
                     closeMinute = WashSheetConfig.ABSEN_END_MINUTE,
+                    workEndHour = WashSheetConfig.WORK_END_HOUR,
+                    workEndMinute = WashSheetConfig.WORK_END_MINUTE,
                     fromRemoteSheet = false
                 )
             } else {
-                loc
+                loc.copy(
+                    workEndHour = loc.closeHour,
+                    workEndMinute = loc.closeMinute
+                )
             }
         }
         val adjustedLocal = local.copy(attendanceLocations = refreshedLocations)
@@ -159,6 +171,8 @@ class WashRepository(
             var sheetOpenMinute: Int? = null
             var sheetCloseHour: Int? = null
             var sheetCloseMinute: Int? = null
+            var sheetWorkEndHour: Int? = null
+            var sheetWorkEndMinute: Int? = null
             var sheetRadiusMeters: Int? = null
 
             if (WashSheetConfig.isSpreadsheetIdConfigured()) {
@@ -167,7 +181,7 @@ class WashRepository(
                     ?.contains("Pengaturan", ignoreCase = true) == true ||
                     pengaturanRows.any { row ->
                         val k = row.getOrNull(0).orEmpty().trim().uppercase()
-                        k == "START_HOUR" || k == "END_HOUR" || k == "JAM_BUKA" || k == "JAM_TUTUP"
+                        k == "START_HOUR" || k == "END_HOUR" || k == "JAM_BUKA" || k == "JAM_TUTUP" || k == "WORK_END_HOUR" || k == "JAM_PULANG"
                     }
 
                 if (looksLikePengaturan) {
@@ -191,6 +205,14 @@ class WashRepository(
                             }
                             "END_MINUTE", "CLOSE_MINUTE", "MENIT_BATAS", "MENIT_TUTUP" -> {
                                 rawVal.toIntOrNull()?.let { sheetCloseMinute = it.coerceIn(0, 59) }
+                            }
+                            "WORK_END_HOUR", "JAM_PULANG", "JAM_KERJA_SELESAI", "TRACKING_END_HOUR" -> {
+                                val (h, m) = parseHourMinute(rawVal, WashSheetConfig.WORK_END_HOUR, WashSheetConfig.WORK_END_MINUTE)
+                                sheetWorkEndHour = h
+                                if (rawVal.contains(":")) sheetWorkEndMinute = m
+                            }
+                            "WORK_END_MINUTE", "MENIT_PULANG", "TRACKING_END_MINUTE" -> {
+                                rawVal.toIntOrNull()?.let { sheetWorkEndMinute = it.coerceIn(0, 59) }
                             }
                             "RADIUS", "RADIUS_METER", "RADIUS_METERS" -> {
                                 rawVal.toIntOrNull()?.let { sheetRadiusMeters = it.coerceIn(25, 10000) }
@@ -328,6 +350,8 @@ class WashRepository(
             val resolvedOpenM = (sheetOpenMinute ?: WashSheetConfig.ABSEN_START_MINUTE).coerceIn(0, 59)
             val resolvedCloseH = (sheetCloseHour ?: WashSheetConfig.ABSEN_END_HOUR).coerceIn(0, 23)
             val resolvedCloseM = (sheetCloseMinute ?: WashSheetConfig.ABSEN_END_MINUTE).coerceIn(0, 59)
+            val resolvedWorkEndH = (sheetWorkEndHour ?: resolvedCloseH).coerceIn(0, 23)
+            val resolvedWorkEndM = (sheetWorkEndMinute ?: resolvedCloseM).coerceIn(0, 59)
 
             val finalLocations = if (!syncedLocations.isNullOrEmpty()) {
                 syncedLocations.map { loc ->
@@ -336,6 +360,8 @@ class WashRepository(
                         openMinute = sheetOpenMinute ?: loc.openMinute,
                         closeHour = sheetCloseHour ?: loc.closeHour,
                         closeMinute = sheetCloseMinute ?: loc.closeMinute,
+                        workEndHour = resolvedWorkEndH,
+                        workEndMinute = resolvedWorkEndM,
                         radiusMeters = sheetRadiusMeters ?: loc.radiusMeters,
                         fromRemoteSheet = true
                     )
@@ -359,6 +385,8 @@ class WashRepository(
                         openMinute = resolvedOpenM,
                         closeHour = resolvedCloseH,
                         closeMinute = resolvedCloseM,
+                        workEndHour = resolvedWorkEndH,
+                        workEndMinute = resolvedWorkEndM,
                         isActive = true,
                         fromRemoteSheet = sheetOpenHour != null || sheetCloseHour != null
                     )
@@ -370,6 +398,8 @@ class WashRepository(
                             openMinute = resolvedOpenM,
                             closeHour = resolvedCloseH,
                             closeMinute = resolvedCloseM,
+                            workEndHour = resolvedWorkEndH,
+                            workEndMinute = resolvedWorkEndM,
                             radiusMeters = sheetRadiusMeters ?: loc.radiusMeters,
                             fromRemoteSheet = sheetOpenHour != null || sheetCloseHour != null
                         )
@@ -523,6 +553,21 @@ class WashRepository(
             remainingMinutes = remaining,
             alreadyCheckedInToday = alreadyDone
         )
+    }
+
+    fun isDriverRole(jabatan: String?): Boolean {
+        val role = jabatan.orEmpty().trim()
+        return role.contains("sopir", ignoreCase = true) || role.contains("driver", ignoreCase = true)
+    }
+
+    fun isWithinDriverWorkHours(locationSetting: AttendanceLocationSetting?): Boolean {
+        val cal = Calendar.getInstance(witaZone)
+        val nowTotal = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val startTotal = (locationSetting?.openHour ?: WashSheetConfig.ABSEN_START_HOUR).coerceIn(0, 23) * 60 +
+            (locationSetting?.openMinute ?: WashSheetConfig.ABSEN_START_MINUTE).coerceIn(0, 59)
+        val endTotal = (locationSetting?.workEndHour ?: WashSheetConfig.WORK_END_HOUR).coerceIn(0, 23) * 60 +
+            (locationSetting?.workEndMinute ?: WashSheetConfig.WORK_END_MINUTE).coerceIn(0, 59)
+        return nowTotal in startTotal..endTotal
     }
 
     suspend fun verifyAdminPin(pinInput: String): Result<String> {
@@ -834,8 +879,18 @@ class WashRepository(
                 locationSetting.latitude,
                 locationSetting.longitude
             )
-            require(distance <= locationSetting.radiusMeters) {
-                "Lokasi Anda berjarak $distance m dari ${locationSetting.locationName} (batas ${locationSetting.radiusMeters} m)."
+            if (distance > locationSetting.radiusMeters) {
+                throw OutOfRadiusAttendanceException(
+                    OutOfRadiusAlert(
+                        locationName = locationSetting.locationName,
+                        distanceMeters = distance,
+                        radiusMeters = locationSetting.radiusMeters,
+                        deviceLat = deviceLatitude,
+                        deviceLng = deviceLongitude,
+                        targetLat = locationSetting.latitude,
+                        targetLng = locationSetting.longitude
+                    )
+                )
             }
 
             val officerName = SecurityVault.sanitizeForSheet(registered.nama.ifBlank { profile.displayName }, 80)
@@ -1051,6 +1106,9 @@ class WashRepository(
 
     suspend fun checkDriverTrackerStatus(
         isLiveTrackingOn: Boolean,
+        isAutoWorkHoursMode: Boolean,
+        workHoursText: String,
+        isWithinWorkHours: Boolean,
         hasLocationPermission: Boolean,
         isDeviceGpsEnabled: Boolean,
         lastSentSummary: String,
@@ -1065,7 +1123,6 @@ class WashRepository(
         runCatching {
             val rows = fetchCsvRows(WashSheetConfig.TAB_TRACKING).orEmpty()
             val h0 = rows.firstOrNull()?.getOrNull(0).orEmpty().trim()
-            val h1 = rows.firstOrNull()?.getOrNull(1).orEmpty().trim()
             val h3 = rows.firstOrNull()?.getOrNull(3).orEmpty().trim()
             val isPetugasFallback = h0.equals("ID", ignoreCase = true) && h3.equals("Jabatan", ignoreCase = true)
             if (rows.isNotEmpty() && !isPetugasFallback) {
@@ -1086,17 +1143,22 @@ class WashRepository(
 
         val gpsReady = hasLocationPermission && isDeviceGpsEnabled
         val detail = when {
-            !hasLocationPermission -> "Izin lokasi HP belum diberikan. Ketuk Aktifkan Tracker untuk memberi izin GPS."
+            !hasLocationPermission -> "Izin lokasi HP belum diberikan. Berikan izin lokasi agar tracking otomatis Sopir & Petugas berjalan pada jam $workHoursText."
             !isDeviceGpsEnabled -> "GPS perangkat mati. Nyalakan Lokasi/GPS di pengaturan HP terlebih dahulu."
             !appsScriptOnline -> "GPS aktif, namun layanan Google Apps Script belum merespons (cek koneksi internet)."
             !trackingSheetReachable -> "GPS & Apps Script aktif, namun tab Tracking di Google Sheet belum terbaca."
-            isLiveTrackingOn -> "Tracker Sopir HIDUP: GPS aktif, Apps Script & Sheet Tracking terhubung real-time."
+            isLiveTrackingOn && isAutoWorkHoursMode -> "Tracking Otomatis Sopir & Petugas HIDUP ($workHoursText): lokasi dikirim otomatis tiap 30 detik."
+            isLiveTrackingOn -> "Tracker GPS HIDUP: GPS aktif, Apps Script & Sheet Tracking terhubung real-time."
+            isAutoWorkHoursMode && !isWithinWorkHours -> "Di luar jadwal tracking otomatis ($workHoursText). Pelacak akan aktif kembali pukul 06:00 WITA."
             else -> "Koneksi Tracker SIAP (Apps Script & Sheet Tracking terhubung). Aktifkan switch untuk mulai kirim otomatis."
         }
 
         return TrackerHealthStatus(
             isChecking = false,
             isLiveTrackingOn = isLiveTrackingOn,
+            isAutoWorkHoursMode = isAutoWorkHoursMode,
+            workHoursText = workHoursText,
+            isWithinWorkHours = isWithinWorkHours,
             appsScriptOnline = appsScriptOnline,
             trackingSheetReachable = trackingSheetReachable,
             gpsReady = gpsReady,

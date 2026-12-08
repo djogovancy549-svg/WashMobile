@@ -17,6 +17,9 @@ object WashSheetConfig {
     const val ABSEN_START_MINUTE: Int = 0
     const val ABSEN_END_HOUR: Int = 11
     const val ABSEN_END_MINUTE: Int = 0
+    // Jam tracking otomatis default untuk Sopir & Petugas: 06:00 s/d 11:00 WITA
+    const val WORK_END_HOUR: Int = 11
+    const val WORK_END_MINUTE: Int = 0
     const val DEFAULT_ADMIN_PIN: String = "129000"
 
     // Nama tab di Google Sheet Admin
