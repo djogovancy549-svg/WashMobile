@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Absen Petugas</string>
+    <string name="brand_tagline">Presensi &amp; Tracking Kebersihan</string>
+    <string name="nav_home">Beranda</string>
+    <string name="nav_attendance">Absen</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_admin">Admin</string>
+    <string name="nav_profile">Profil</string>
+    <string name="nav_info">Info Aplikasi</string>
+</resources>

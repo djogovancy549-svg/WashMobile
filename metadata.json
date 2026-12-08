@@ -1,0 +1,6 @@
+{
+  "name": "Absen Petugas",
+  "description": "Aplikasi absensi masuk petugas kebersihan dengan ilustrasi layar penuh, login daftar nama ramah pengguna, dan integrasi Google Sheet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
