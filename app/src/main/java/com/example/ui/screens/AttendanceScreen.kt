@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -29,10 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
@@ -49,6 +55,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +82,7 @@ import com.example.data.model.AttendanceWindowPhase
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
 import com.example.data.model.SanitationCatalog
+import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
 import com.example.ui.components.OfficerAvatar
 import com.example.ui.viewmodel.UiState
@@ -85,7 +94,8 @@ import kotlinx.coroutines.delay
 private enum class PendingGpsAction {
     NONE,
     CHECK_IN,
-    TRACKING
+    TRACKING,
+    ENABLE_LIVE_TRACKER
 }
 
 @Composable
@@ -94,6 +104,7 @@ fun AttendanceScreen(
     officers: List<OfficerMember>,
     locations: List<AttendanceLocationSetting>,
     logs: List<AttendanceLog>,
+    trackerHealth: TrackerHealthStatus,
     isBusy: Boolean,
     onRefreshSheets: () -> Unit,
     onActivateUid: (String) -> Unit,
@@ -102,6 +113,8 @@ fun AttendanceScreen(
     onSubmitMorningCheckIn: (AttendanceLocationSetting, Double, Double) -> Unit,
     onSubmitIjinSakit: (jenis: String, alasan: String, onDone: () -> Unit) -> Unit,
     onSendTracking: (Double, Double) -> Unit,
+    onToggleLiveTracking: (Boolean) -> Unit,
+    onCheckTrackerStatus: (hasPermission: Boolean, isGpsEnabled: Boolean) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -141,6 +154,22 @@ fun AttendanceScreen(
 
     var showIjinDialog by remember { mutableStateOf(false) }
 
+    fun hasLocationPermission(): Boolean {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return hasFine || hasCoarse
+    }
+
+    LaunchedEffect(Unit) {
+        onCheckTrackerStatus(hasLocationPermission(), isDeviceLocationEnabled(context))
+    }
+
     @SuppressLint("MissingPermission")
     fun fetchCurrentGps(action: PendingGpsAction) {
         gpsLoading = true
@@ -154,6 +183,10 @@ fun AttendanceScreen(
                     when (action) {
                         PendingGpsAction.CHECK_IN -> onSubmitMorningCheckIn(selectedLocation, loc.latitude, loc.longitude)
                         PendingGpsAction.TRACKING -> onSendTracking(loc.latitude, loc.longitude)
+                        PendingGpsAction.ENABLE_LIVE_TRACKER -> {
+                            onToggleLiveTracking(true)
+                            onSendTracking(loc.latitude, loc.longitude)
+                        }
                         PendingGpsAction.NONE -> Unit
                     }
                 } else {
@@ -165,9 +198,16 @@ fun AttendanceScreen(
                             when (action) {
                                 PendingGpsAction.CHECK_IN -> onSubmitMorningCheckIn(selectedLocation, lastLoc.latitude, lastLoc.longitude)
                                 PendingGpsAction.TRACKING -> onSendTracking(lastLoc.latitude, lastLoc.longitude)
+                                PendingGpsAction.ENABLE_LIVE_TRACKER -> {
+                                    onToggleLiveTracking(true)
+                                    onSendTracking(lastLoc.latitude, lastLoc.longitude)
+                                }
                                 PendingGpsAction.NONE -> Unit
                             }
                         } else {
+                            if (action == PendingGpsAction.ENABLE_LIVE_TRACKER) {
+                                onToggleLiveTracking(true)
+                            }
                             onShowMessage("Lokasi GPS belum terbaca. Pastikan GPS perangkat aktif.")
                         }
                     }.addOnFailureListener {
@@ -191,22 +231,15 @@ fun AttendanceScreen(
         pendingAction = PendingGpsAction.NONE
         if (granted) {
             fetchCurrentGps(action)
+            onCheckTrackerStatus(true, isDeviceLocationEnabled(context))
         } else {
             onShowMessage("Izin lokasi diperlukan untuk cek radius absen dan tracking.")
+            onCheckTrackerStatus(false, isDeviceLocationEnabled(context))
         }
     }
 
     fun requestLocationAndRun(action: PendingGpsAction) {
-        val hasFine = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (hasFine || hasCoarse) {
+        if (hasLocationPermission()) {
             fetchCurrentGps(action)
         } else {
             pendingAction = action
@@ -684,6 +717,162 @@ fun AttendanceScreen(
                 }
             }
 
+            // Kartu Cek Status & Kontrol Live Pelacak Armada Sopir
+            item {
+                val trackerActive = trackerHealth.isLiveTrackingOn
+                val trackerAccent = if (trackerActive) emeraldColor else violetColor
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, trackerAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("driver_tracker_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = trackerAccent.copy(alpha = 0.16f),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalShipping,
+                                            contentDescription = null,
+                                            tint = trackerAccent
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "Pelacak Sopir & Armada",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (trackerActive) "HIDUP • Kirim GPS tiap 30 dtk" else "MATI • Mode manual / standby",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = trackerAccent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = trackerActive,
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable) {
+                                        requestLocationAndRun(PendingGpsAction.ENABLE_LIVE_TRACKER)
+                                    } else {
+                                        onToggleLiveTracking(false)
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = emeraldColor
+                                ),
+                                modifier = Modifier.testTag("live_tracking_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TrackerStatusChip(
+                                label = if (trackerHealth.gpsReady) "GPS HP Aktif" else "GPS Belum Siap",
+                                ok = trackerHealth.gpsReady,
+                                okColor = skyBlueColor,
+                                failColor = amberColor
+                            )
+                            TrackerStatusChip(
+                                label = if (trackerHealth.appsScriptOnline) "Apps Script Online" else "Apps Script Cek...",
+                                ok = trackerHealth.appsScriptOnline,
+                                okColor = emeraldColor,
+                                failColor = roseColor
+                            )
+                            TrackerStatusChip(
+                                label = if (trackerHealth.trackingSheetReachable) "Sheet Tracking Hidup" else "Sheet Tracking Cek...",
+                                ok = trackerHealth.trackingSheetReachable,
+                                okColor = tealColor,
+                                failColor = amberColor
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = trackerAccent.copy(alpha = 0.08f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = trackerHealth.statusDetail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = trackerHealth.lastSheetRowSummary,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${trackerHealth.lastSentSummary} • Sesi ini: ${trackerHealth.sentCountThisSession} titik",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = trackerAccent
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                onCheckTrackerStatus(hasLocationPermission(), isDeviceLocationEnabled(context))
+                            },
+                            enabled = !trackerHealth.isChecking,
+                            border = BorderStroke(1.dp, skyBlueColor.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("check_tracker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                tint = skyBlueColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (trackerHealth.isChecking) {
+                                    "Memeriksa Koneksi Tracker..."
+                                } else {
+                                    val timeSuffix = if (trackerHealth.checkedAtText.isNotBlank()) " (${trackerHealth.checkedAtText})" else ""
+                                    "Cek Status Tracker Sopir$timeSuffix"
+                                },
+                                color = skyBlueColor
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 Text(
                     text = "Aktivitas Pribadi Saya (${logs.size})",
@@ -844,3 +1033,43 @@ private fun IjinSakitDialog(
         }
     )
 }
+
+@Composable
+private fun TrackerStatusChip(
+    label: String,
+    ok: Boolean,
+    okColor: Color,
+    failColor: Color
+) {
+    val tint = if (ok) okColor else failColor
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = if (ok) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = tint,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+private fun isDeviceLocationEnabled(context: Context): Boolean {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
+    return androidx.core.location.LocationManagerCompat.isLocationEnabled(lm)
+}
+

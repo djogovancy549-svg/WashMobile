@@ -6,6 +6,7 @@ import com.example.data.model.AttendanceLocationSetting
 import com.example.data.model.AttendanceLog
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
+import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
 import com.example.data.repository.WashRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,6 +78,12 @@ class WashViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isLiveTrackingActive = MutableStateFlow(false)
+    val isLiveTrackingActive: StateFlow<Boolean> = _isLiveTrackingActive.asStateFlow()
+
+    private val _trackerHealth = MutableStateFlow(TrackerHealthStatus())
+    val trackerHealth: StateFlow<TrackerHealthStatus> = _trackerHealth.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -118,6 +125,8 @@ class WashViewModel(
     }
 
     fun logoutOfficer() {
+        _isLiveTrackingActive.value = false
+        _trackerHealth.value = TrackerHealthStatus()
         _isLoggedIn.value = false
         _snackbarMessage.value = "Sesi dikunci & keluar. Masukkan PIN untuk membuka data."
     }
@@ -343,21 +352,74 @@ class WashViewModel(
         }
     }
 
+    fun setLiveTrackingActive(active: Boolean) {
+        _isLiveTrackingActive.value = active
+        val current = _trackerHealth.value
+        _trackerHealth.value = current.copy(
+            isLiveTrackingOn = active,
+            statusDetail = if (active) {
+                "Tracker Sopir HIDUP: mengirim koordinat GPS otomatis ke Sheet Tracking tiap 30 detik."
+            } else {
+                "Tracker Sopir dimatikan. Aktifkan lagi saat bertugas di armada."
+            }
+        )
+        _snackbarMessage.value = if (active) {
+            "Tracker Sopir Live DIAKTIFKAN (kirim GPS otomatis tiap 30 detik)."
+        } else {
+            "Tracker Sopir Live DIMATIKAN."
+        }
+    }
+
+    fun checkTrackerStatus(hasLocationPermission: Boolean, isDeviceGpsEnabled: Boolean) {
+        viewModelScope.launch {
+            val prev = _trackerHealth.value
+            _trackerHealth.value = prev.copy(isChecking = true)
+            val checked = repository.checkDriverTrackerStatus(
+                isLiveTrackingOn = _isLiveTrackingActive.value,
+                hasLocationPermission = hasLocationPermission,
+                isDeviceGpsEnabled = isDeviceGpsEnabled,
+                lastSentSummary = prev.lastSentSummary,
+                sentCountThisSession = prev.sentCountThisSession
+            )
+            _trackerHealth.value = checked
+        }
+    }
+
     fun sendTrackingPoint(
         deviceLatitude: Double,
-        deviceLongitude: Double
+        deviceLongitude: Double,
+        silent: Boolean = false
     ) {
         viewModelScope.launch {
-            _isBusy.value = true
+            if (!silent) _isBusy.value = true
             val res = repository.sendTrackingPoint(deviceLatitude, deviceLongitude)
-            _isBusy.value = false
+            if (!silent) _isBusy.value = false
             res.fold(
                 onSuccess = { log ->
-                    val statusTag = if (log.syncedToSheet) " ke Google Sheet Tracking" else " (lokal)"
-                    _snackbarMessage.value = "Titik GPS ${log.officerName} tercatat$statusTag."
+                    val prev = _trackerHealth.value
+                    val nextCount = prev.sentCountThisSession + 1
+                    val coordText = "${"%.5f".format(log.latitude)}, ${"%.5f".format(log.longitude)}"
+                    val sentInfo = if (log.syncedToSheet) {
+                        "Terkirim ke Sheet Tracking pukul ${log.timeText} ($coordText)"
+                    } else {
+                        "Tersimpan di HP pukul ${log.timeText} (gagal kirim ke Apps Script)"
+                    }
+                    _trackerHealth.value = prev.copy(
+                        isLiveTrackingOn = _isLiveTrackingActive.value,
+                        appsScriptOnline = log.syncedToSheet,
+                        gpsReady = true,
+                        lastSentSummary = sentInfo,
+                        sentCountThisSession = nextCount
+                    )
+                    if (!silent) {
+                        val statusTag = if (log.syncedToSheet) " ke Google Sheet Tracking" else " (lokal - gagal konek Apps Script)"
+                        _snackbarMessage.value = "Titik GPS ${log.officerName} tercatat$statusTag."
+                    }
                 },
                 onFailure = { err ->
-                    _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim tracking GPS."
+                    if (!silent) {
+                        _snackbarMessage.value = err.localizedMessage ?: "Gagal mengirim tracking GPS."
+                    }
                 }
             )
         }
@@ -387,8 +449,8 @@ class WashViewModel(
             )
             _isBusy.value = false
             res.fold(
-                onSuccess = {
-                    _snackbarMessage.value = "Profil petugas berhasil disimpan."
+                onSuccess = { result ->
+                    _snackbarMessage.value = result.message
                 },
                 onFailure = { err ->
                     _snackbarMessage.value = err.localizedMessage ?: "Gagal menyimpan profil."

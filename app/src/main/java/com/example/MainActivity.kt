@@ -1,6 +1,10 @@
 package com.example
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -74,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -102,6 +107,11 @@ import com.example.ui.theme.TealSecondary
 import com.example.ui.theme.WashMobileTheme
 import com.example.ui.viewmodel.UiState
 import com.example.ui.viewmodel.WashViewModel
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
@@ -185,6 +195,8 @@ fun WashAppRoot() {
     val officers by viewModel.officersState.collectAsStateWithLifecycle()
     val attendanceLocations by viewModel.attendanceLocationsState.collectAsStateWithLifecycle()
     val attendanceLogs by viewModel.attendanceLogsState.collectAsStateWithLifecycle()
+    val isLiveTrackingActive by viewModel.isLiveTrackingActive.collectAsStateWithLifecycle()
+    val trackerHealth by viewModel.trackerHealth.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -207,6 +219,44 @@ fun WashAppRoot() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Tracker GPS Live untuk Sopir / Petugas saat mode live diaktifkan
+    DisposableEffect(isLoggedIn, isLiveTrackingActive) {
+        if (!isLoggedIn || !isLiveTrackingActive) {
+            onDispose {}
+        } else {
+            val hasFine = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                viewModel.setLiveTrackingActive(false)
+                onDispose {}
+            } else {
+                val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
+                val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 30_000L)
+                    .setMinUpdateIntervalMillis(15_000L)
+                    .build()
+                val callback = object : LocationCallback() {
+                    override fun onLocationResult(result: LocationResult) {
+                        val loc = result.lastLocation ?: return
+                        viewModel.sendTrackingPoint(loc.latitude, loc.longitude, silent = true)
+                    }
+                }
+                @SuppressLint("MissingPermission")
+                runCatching {
+                    fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                }
+                onDispose {
+                    fusedClient.removeLocationUpdates(callback)
+                }
+            }
         }
     }
 
@@ -527,6 +577,7 @@ fun WashAppRoot() {
                                         logs = attendanceLogs,
                                         windowState = windowState,
                                         isOfficerRegistered = isOfficerRegistered,
+                                        isLiveTrackingActive = isLiveTrackingActive,
                                         isBusy = isBusy,
                                         onRefreshSheets = { viewModel.refreshFromSheets() },
                                         onOpenAttendance = { navigateDrawerTab(ROUTE_ATTENDANCE) },
@@ -541,6 +592,7 @@ fun WashAppRoot() {
                                         officers = officers,
                                         locations = attendanceLocations,
                                         logs = attendanceLogs,
+                                        trackerHealth = trackerHealth,
                                         isBusy = isBusy,
                                         onRefreshSheets = { viewModel.refreshFromSheets() },
                                         onActivateUid = { uid -> viewModel.activateOfficerUid(uid) },
@@ -554,6 +606,12 @@ fun WashAppRoot() {
                                         },
                                         onSendTracking = { lat, lng ->
                                             viewModel.sendTrackingPoint(lat, lng)
+                                        },
+                                        onToggleLiveTracking = { active ->
+                                            viewModel.setLiveTrackingActive(active)
+                                        },
+                                        onCheckTrackerStatus = { hasPerm, isGpsOn ->
+                                            viewModel.checkTrackerStatus(hasPerm, isGpsOn)
                                         },
                                         onShowMessage = viewModel::showMessage
                                     )

@@ -12,7 +12,9 @@ import com.example.data.model.AttendanceRecordType
 import com.example.data.model.AttendanceWindowPhase
 import com.example.data.model.AttendanceWindowState
 import com.example.data.model.OfficerMember
+import com.example.data.model.ProfileSaveResult
 import com.example.data.model.SanitationCatalog
+import com.example.data.model.TrackerHealthStatus
 import com.example.data.model.UserProfile
 import com.example.data.remote.CsvParser
 import com.example.data.remote.GenericGsResponse
@@ -244,22 +246,28 @@ class WashRepository(
                             if (uid.isBlank() && nama.isBlank()) return@forEach
                             val resolvedUid = uid.ifBlank { "PTG-${nama.take(6).replace(" ", "")}" }
                             val existing = mergedByUid[resolvedUid]
+                            val keepPendingLocalProfile = base.profile?.uid.equals(resolvedUid, ignoreCase = true) &&
+                                base.profile?.profileSyncedToSheet == false
                             val preservedLocalFoto = existing?.fotoProfil?.takeIf {
                                 it.startsWith("/") || it.startsWith("content://") || it.startsWith("file://")
                             }
-                            mergedByUid[resolvedUid] = OfficerMember(
-                                uid = resolvedUid,
-                                nama = nama.ifBlank { existing?.nama ?: "PETUGAS $resolvedUid" },
-                                email = cols.getOrNull(2).orEmpty().ifBlank { existing?.email.orEmpty() },
-                                jabatan = cols.getOrNull(3).orEmpty().ifBlank { existing?.jabatan ?: "Petugas Kebersihan" },
-                                sektor = cols.getOrNull(4).orEmpty().ifBlank { existing?.sektor ?: "Pasar Danga" },
-                                latKerja = cols.getOrNull(5)?.replace(",", ".")?.toDoubleOrNull() ?: existing?.latKerja ?: -8.565315,
-                                longKerja = cols.getOrNull(6)?.replace(",", ".")?.toDoubleOrNull() ?: existing?.longKerja ?: 121.267163,
-                                fotoProfil = preservedLocalFoto ?: cols.getOrNull(7).orEmpty().ifBlank { existing?.fotoProfil.orEmpty() },
-                                phone = existing?.phone.orEmpty(),
-                                status = "AKTIF",
-                                isAdmin = existing?.isAdmin ?: (resolvedUid == base.adminPin)
-                            )
+                            mergedByUid[resolvedUid] = if (keepPendingLocalProfile && existing != null) {
+                                existing
+                            } else {
+                                OfficerMember(
+                                    uid = resolvedUid,
+                                    nama = nama.ifBlank { existing?.nama ?: "PETUGAS $resolvedUid" },
+                                    email = cols.getOrNull(2).orEmpty().ifBlank { existing?.email.orEmpty() },
+                                    jabatan = cols.getOrNull(3).orEmpty().ifBlank { existing?.jabatan ?: "Petugas Kebersihan" },
+                                    sektor = cols.getOrNull(4).orEmpty().ifBlank { existing?.sektor ?: "Pasar Danga" },
+                                    latKerja = cols.getOrNull(5)?.replace(",", ".")?.toDoubleOrNull() ?: existing?.latKerja ?: -8.565315,
+                                    longKerja = cols.getOrNull(6)?.replace(",", ".")?.toDoubleOrNull() ?: existing?.longKerja ?: 121.267163,
+                                    fotoProfil = preservedLocalFoto ?: cols.getOrNull(7).orEmpty().ifBlank { existing?.fotoProfil.orEmpty() },
+                                    phone = existing?.phone.orEmpty(),
+                                    status = "AKTIF",
+                                    isAdmin = existing?.isAdmin ?: (resolvedUid == base.adminPin)
+                                )
+                            }
                         }
                 }
             }
@@ -273,7 +281,12 @@ class WashRepository(
                 gsWorkers.forEachIndexed { index, worker ->
                     val normalized = normalizeGsWorker(worker, index, mergedByUid.values.toList(), base.adminPin)
                     if (normalized != null) {
-                        mergedByUid[normalized.uid.uppercase()] = normalized
+                        val keyUid = normalized.uid.uppercase()
+                        val keepPendingLocalProfile = base.profile?.uid.equals(keyUid, ignoreCase = true) &&
+                            base.profile?.profileSyncedToSheet == false
+                        if (!keepPendingLocalProfile || !mergedByUid.containsKey(keyUid)) {
+                            mergedByUid[keyUid] = normalized
+                        }
                     }
                 }
 
@@ -960,16 +973,34 @@ class WashRepository(
         phone: String,
         address: String,
         fotoProfil: String
-    ): Result<Unit> {
+    ): Result<ProfileSaveResult> {
         return try {
             val cleanUid = uid.trim().uppercase().take(40)
-            val cleanName = displayName.trim().uppercase().take(80)
-            val cleanEmail = email.trim().take(100)
-            val cleanJabatan = jabatan.trim().ifBlank { "Petugas Kebersihan" }.take(40)
-            val cleanSektor = sektor.trim().ifBlank { "Pasar Danga" }.take(60)
+            val cleanName = SecurityVault.sanitizeForSheet(displayName.trim().uppercase(), 80)
+            val cleanEmail = SecurityVault.sanitizeForSheet(email.trim(), 100)
+            val cleanJabatan = SecurityVault.sanitizeForSheet(jabatan.trim().ifBlank { "Petugas Kebersihan" }, 40)
+            val cleanSektor = SecurityVault.sanitizeForSheet(sektor.trim().ifBlank { "Pasar Danga" }, 60)
+            val cleanPhone = SecurityVault.sanitizeForSheet(phone.trim(), 30)
+            val cleanAddress = SecurityVault.sanitizeForSheet(address.trim(), 200)
             val cleanFoto = fotoProfil.trim().take(300)
             require(cleanUid.length >= 3) { "ID / UID wajib diisi minimal 3 karakter." }
             require(cleanName.isNotEmpty()) { "Nama petugas wajib diisi." }
+
+            val sheetFotoValue = when {
+                cleanFoto.startsWith("/") || cleanFoto.startsWith("content://") || cleanFoto.startsWith("file://") -> ""
+                else -> cleanFoto
+            }
+
+            val syncedToSheet = sendProfileUpdateToAppsScript(
+                uid = cleanUid,
+                nama = cleanName,
+                email = cleanEmail,
+                jabatan = cleanJabatan,
+                sektor = cleanSektor,
+                phone = cleanPhone,
+                address = cleanAddress,
+                foto = sheetFotoValue
+            )
 
             val current = sessionStore.getOrCreateSnapshot()
             val updatedProfile = (current.profile ?: UserProfile()).copy(
@@ -978,10 +1009,11 @@ class WashRepository(
                 email = cleanEmail,
                 jabatan = cleanJabatan,
                 sektor = cleanSektor,
-                phone = phone.trim().take(30),
-                address = address.trim().take(200),
+                phone = cleanPhone,
+                address = cleanAddress,
                 fotoProfil = cleanFoto,
-                updatedAt = nowIso()
+                updatedAt = nowIso(),
+                profileSyncedToSheet = syncedToSheet
             )
             val updatedOfficers = current.officers.map { member ->
                 if (member.uid.equals(cleanUid, ignoreCase = true)) {
@@ -990,7 +1022,7 @@ class WashRepository(
                         email = cleanEmail.ifBlank { member.email },
                         jabatan = cleanJabatan,
                         sektor = cleanSektor,
-                        phone = updatedProfile.phone,
+                        phone = cleanPhone,
                         fotoProfil = cleanFoto.ifBlank { member.fotoProfil }
                     )
                 } else {
@@ -1004,12 +1036,76 @@ class WashRepository(
             )
             sessionStore.saveSnapshot(next)
             publishSnapshot(next)
-            Result.success(Unit)
+            val msg = if (syncedToSheet) {
+                "Profil petugas berhasil disimpan & diperbarui di Google Sheet."
+            } else {
+                "Profil tersimpan di perangkat. Google Sheet belum menerima pembaruan profil (perlu action updateProfile di Apps Script)."
+            }
+            Result.success(ProfileSaveResult(syncedToSheet = syncedToSheet, message = msg))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun checkDriverTrackerStatus(
+        isLiveTrackingOn: Boolean,
+        hasLocationPermission: Boolean,
+        isDeviceGpsEnabled: Boolean,
+        lastSentSummary: String,
+        sentCountThisSession: Int
+    ): TrackerHealthStatus {
+        val checkedTime = nowTimeText()
+        val appsScriptOnline = runCatching { fetchWorkersResponseFromAppsScript() != null }.getOrDefault(false)
+
+        var trackingSheetReachable = false
+        var lastRowSummary = "Sheet Tracking belum terbaca"
+
+        runCatching {
+            val rows = fetchCsvRows(WashSheetConfig.TAB_TRACKING).orEmpty()
+            val h0 = rows.firstOrNull()?.getOrNull(0).orEmpty().trim()
+            val h1 = rows.firstOrNull()?.getOrNull(1).orEmpty().trim()
+            val h3 = rows.firstOrNull()?.getOrNull(3).orEmpty().trim()
+            val isPetugasFallback = h0.equals("ID", ignoreCase = true) && h3.equals("Jabatan", ignoreCase = true)
+            if (rows.isNotEmpty() && !isPetugasFallback) {
+                trackingSheetReachable = true
+                val dataRows = rows.drop(1).filter { row -> row.any { it.isNotBlank() } }
+                if (dataRows.isEmpty()) {
+                    lastRowSummary = "Sheet Tracking aktif (belum ada baris koordinat)"
+                } else {
+                    val lastRow = dataRows.last()
+                    val waktu = lastRow.getOrNull(0).orEmpty().ifBlank { "-" }
+                    val nama = lastRow.getOrNull(1).orEmpty().ifBlank { "Sopir" }
+                    lastRowSummary = "Terakhir di Sheet: $nama ($waktu) • Total ${dataRows.size} baris"
+                }
+            } else if (isPetugasFallback) {
+                lastRowSummary = "Tab \"Tracking\" belum ditemukan di Google Sheet"
+            }
+        }
+
+        val gpsReady = hasLocationPermission && isDeviceGpsEnabled
+        val detail = when {
+            !hasLocationPermission -> "Izin lokasi HP belum diberikan. Ketuk Aktifkan Tracker untuk memberi izin GPS."
+            !isDeviceGpsEnabled -> "GPS perangkat mati. Nyalakan Lokasi/GPS di pengaturan HP terlebih dahulu."
+            !appsScriptOnline -> "GPS aktif, namun layanan Google Apps Script belum merespons (cek koneksi internet)."
+            !trackingSheetReachable -> "GPS & Apps Script aktif, namun tab Tracking di Google Sheet belum terbaca."
+            isLiveTrackingOn -> "Tracker Sopir HIDUP: GPS aktif, Apps Script & Sheet Tracking terhubung real-time."
+            else -> "Koneksi Tracker SIAP (Apps Script & Sheet Tracking terhubung). Aktifkan switch untuk mulai kirim otomatis."
+        }
+
+        return TrackerHealthStatus(
+            isChecking = false,
+            isLiveTrackingOn = isLiveTrackingOn,
+            appsScriptOnline = appsScriptOnline,
+            trackingSheetReachable = trackingSheetReachable,
+            gpsReady = gpsReady,
+            lastSheetRowSummary = lastRowSummary,
+            lastSentSummary = lastSentSummary,
+            sentCountThisSession = sentCountThisSession,
+            statusDetail = detail,
+            checkedAtText = checkedTime
+        )
     }
 
     fun calculateDistanceMeters(
@@ -1169,6 +1265,43 @@ class WashRepository(
         }.getOrDefault(false)
     }
 
+    private suspend fun sendProfileUpdateToAppsScript(
+        uid: String,
+        nama: String,
+        email: String,
+        jabatan: String,
+        sektor: String,
+        phone: String,
+        address: String,
+        foto: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!WashSheetConfig.isAppsScriptConfigured()) return@withContext false
+        val base = WashSheetConfig.EMBEDDED_APPS_SCRIPT_URL.toHttpUrlOrNull() ?: return@withContext false
+        val url = base.newBuilder()
+            .addQueryParameter("action", "updateProfile")
+            .addQueryParameter("id", uid)
+            .addQueryParameter("pin", uid)
+            .addQueryParameter("nama", nama)
+            .addQueryParameter("email", email)
+            .addQueryParameter("jabatan", jabatan)
+            .addQueryParameter("sektor", sektor)
+            .addQueryParameter("phone", phone)
+            .addQueryParameter("address", address)
+            .addQueryParameter("foto", foto)
+            .build()
+        return@withContext runCatching {
+            val req = Request.Builder().url(url).get().build()
+            okHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val bodyStr = resp.body?.string().orEmpty()
+                if (bodyStr.trimStart().startsWith("<")) return@use false
+                val parsed = runCatching { genericRespAdapter.fromJson(bodyStr) }.getOrNull()
+                parsed?.status.equals("success", ignoreCase = true) ||
+                    parsed?.status.equals("sukses", ignoreCase = true)
+            }
+        }.getOrDefault(false)
+    }
+
     private suspend fun sendTrackingToAppsScript(
         nama: String,
         lat: Double,
@@ -1182,7 +1315,16 @@ class WashRepository(
                 .url(WashSheetConfig.EMBEDDED_APPS_SCRIPT_URL)
                 .post(body)
                 .build()
-            okHttp.newCall(req).execute().use { resp -> resp.isSuccessful }
+            okHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val bodyStr = resp.body?.string().orEmpty()
+                if (bodyStr.trimStart().startsWith("<")) return@use false
+                val parsed = runCatching { genericRespAdapter.fromJson(bodyStr) }.getOrNull()
+                parsed?.status.equals("sukses", ignoreCase = true) ||
+                    parsed?.status.equals("success", ignoreCase = true) ||
+                    bodyStr.contains("\"sukses\"", ignoreCase = true) ||
+                    bodyStr.contains("\"success\"", ignoreCase = true)
+            }
         }.getOrDefault(false)
     }
 

@@ -171,7 +171,26 @@ data class UserProfile(
     val phone: String = "",
     val address: String = "",
     val fotoProfil: String = "",
-    val updatedAt: String = ""
+    val updatedAt: String = "",
+    val profileSyncedToSheet: Boolean = true
+)
+
+data class ProfileSaveResult(
+    val syncedToSheet: Boolean,
+    val message: String
+)
+
+data class TrackerHealthStatus(
+    val isChecking: Boolean = false,
+    val isLiveTrackingOn: Boolean = false,
+    val appsScriptOnline: Boolean = false,
+    val trackingSheetReachable: Boolean = false,
+    val gpsReady: Boolean = false,
+    val lastSheetRowSummary: String = "Belum dicek",
+    val lastSentSummary: String = "Belum ada kiriman pada sesi ini",
+    val sentCountThisSession: Int = 0,
+    val statusDetail: String = "Ketuk Cek Tracker untuk memeriksa status koneksi tracker sopir.",
+    val checkedAtText: String = ""
 )
 
 @JsonClass(generateAdapter = true)

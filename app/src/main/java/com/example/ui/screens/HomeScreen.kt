@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Card
@@ -79,6 +80,7 @@ fun HomeScreen(
     logs: List<AttendanceLog>,
     windowState: AttendanceWindowState,
     isOfficerRegistered: Boolean,
+    isLiveTrackingActive: Boolean,
     isBusy: Boolean,
     onRefreshSheets: () -> Unit,
     onOpenAttendance: () -> Unit,
@@ -91,6 +93,7 @@ fun HomeScreen(
 
     val emeraldColor = Color(0xFF10B981)
     val amberColor = Color(0xFFF59E0B)
+    val violetColor = Color(0xFF8B5CF6)
     val royalBlueColor = Color(0xFF3B82F6)
     val indigoColor = Color(0xFF6366F1)
     val tealColor = Color(0xFF14B8A6)
@@ -300,6 +303,66 @@ fun HomeScreen(
                             contentDescription = "Buka Absen",
                             tint = cardAccent
                         )
+                    }
+                }
+            }
+
+            // Status Tracker Sopir / Armada GPS
+            if (isLiveTrackingActive || profile?.jabatan.equals("Sopir", ignoreCase = true)) {
+                item {
+                    val trackerAccent = if (isLiveTrackingActive) emeraldColor else violetColor
+                    Card(
+                        onClick = onOpenAttendance,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = trackerAccent.copy(alpha = 0.12f)),
+                        border = BorderStroke(1.dp, trackerAccent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_driver_tracker_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = trackerAccent,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MyLocation,
+                                        contentDescription = null,
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isLiveTrackingActive) "Tracker Sopir: HIDUP (Live)" else "Tracker Sopir: Mati (Siap Cek)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = trackerAccent
+                                )
+                                Text(
+                                    text = if (isLiveTrackingActive) {
+                                        "Mengirim titik GPS otomatis ke Sheet Tracking • Ketuk untuk kelola"
+                                    } else {
+                                        "Ketuk untuk cek koneksi & aktifkan pelacak armada sopir"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Buka Tracker",
+                                tint = trackerAccent
+                            )
+                        }
                     }
                 }
             }

@@ -7,7 +7,7 @@ package com.example.data.config
 object WashSheetConfig {
     // URL Web App Google Apps Script (Code.gs) yang sudah dideploy & tertanam langsung:
     const val EMBEDDED_APPS_SCRIPT_URL: String =
-        "https://script.google.com/macros/s/AKfycbx4bh16M3-UPqaK04kt-8rjrnQQ9qltTo_xDcVKLbRMj2bYuyQyvJvj_HbdxEP4RxQ/exec"
+        "https://script.google.com/macros/s/AKfycbz3lbQGWuF_QkATAA_ECvACcVcjvGe2JMB0JtU5_jtc9QhNqqQqxEd-k5i4gUbb5yU/exec"
 
     const val EMBEDDED_SPREADSHEET_TITLE: String = "ABSENSI ONLINE PETUGAS SAMPAH"
     const val EMBEDDED_SPREADSHEET_ID: String = "1ULoqqIyDFptTs3ZTOLYrI2UtKqivteRVX68ddbxMKBc"
