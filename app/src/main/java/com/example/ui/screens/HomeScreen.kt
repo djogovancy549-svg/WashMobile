@@ -597,9 +597,10 @@ private fun UnsplashBannerCarousel(
             ) {
                 if (page == 0) {
                     androidx.compose.foundation.Image(
-                        painter = painterResource(id = R.drawable.img_sanitation_hero_1796722037654),
+                        painter = painterResource(id = R.drawable.img_welcome_hero_orange),
                         contentDescription = slide.title,
                         contentScale = ContentScale.Crop,
+                        alignment = androidx.compose.ui.BiasAlignment(0f, -0.92f),
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -621,9 +622,9 @@ private fun UnsplashBannerCarousel(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    NavyDeep.copy(alpha = 0.90f),
-                                    NavyDeep.copy(alpha = 0.56f),
-                                    NavyDeep.copy(alpha = 0.15f)
+                                    NavyDeep.copy(alpha = 0.88f),
+                                    NavyDeep.copy(alpha = 0.48f),
+                                    NavyDeep.copy(alpha = 0.08f)
                                 )
                             )
                         )

@@ -37,7 +37,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,54 +64,33 @@ fun WelcomeScreen(
         "$attendanceWindowText  •  Harap lakukan absen masuk tepat waktu sebelum batas akhir ditutup  •  Aktifkan GPS di sektor kerja Anda  •  Data pribadi terlindungi PIN rahasia dari Admin  •  "
 
     Box(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color(0xFF041714))
     ) {
-        // Gambar Penuh Layar yang Bersih
-        Image(
-            painter = painterResource(id = R.drawable.img_sanitation_hero_1796722037654),
-            contentDescription = "Petugas Kebersihan dan Armada",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Gradient profesional di bagian bawah agar teks & tombol kontras & modern
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.25f),
-                        0.38f to Color.Transparent,
-                        0.60f to Color(0xFF06231C).copy(alpha = 0.72f),
-                        1.0f to Color(0xFF041714).copy(alpha = 0.96f)
-                    )
-                )
-        )
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Bagian Atas: Badge Resmi + Teks Berjalan (Marquee) Jam Absen
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF06231C).copy(alpha = 0.78f),
+                    color = Color(0xFF06231C).copy(alpha = 0.85f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -117,7 +98,7 @@ fun WelcomeScreen(
                             imageVector = Icons.Rounded.VerifiedUser,
                             contentDescription = null,
                             tint = Color(0xFF4ADE80),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "SISTEM PRESENSI RESMI PETUGAS",
@@ -132,7 +113,7 @@ fun WelcomeScreen(
                 // Teks Berjalan Terkait Jam Absen (Live Marquee Ticker)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF0F172A).copy(alpha = 0.86f),
+                    color = Color(0xFF0F172A).copy(alpha = 0.90f),
                     border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -141,21 +122,21 @@ fun WelcomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = Color(0xFFF59E0B).copy(alpha = 0.22f),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(26.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Campaign,
                                     contentDescription = "Pengumuman Jam Absen",
                                     tint = Color(0xFFFBBF24),
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
@@ -176,25 +157,54 @@ fun WelcomeScreen(
                 }
             }
 
+            // Gambar Utama Pahlawan Kebersihan Berseragam Oranye (diangkat agar setengah badannya terlihat jelas)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.img_welcome_hero_orange),
+                    contentDescription = "Pahlawan Kebersihan Berseragam Oranye dan Armada",
+                    contentScale = ContentScale.Crop,
+                    alignment = BiasAlignment(0f, -0.78f),
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.72f to Color.Transparent,
+                                1.0f to Color(0xFF041714)
+                            )
+                        )
+                )
+            }
+
             // Panel Bawah Profesional: Judul, Highlight Warna-Warni, Info Aplikasi & Tombol Masuk
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = Color(0xFF082923).copy(alpha = 0.90f),
+                color = Color(0xFF082923).copy(alpha = 0.94f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 20.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)
                 ) {
                     Text(
-                        text = "Absen Petugas\nKebersihan",
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 28.sp,
-                            lineHeight = 34.sp
+                        text = "Absen Petugas Kebersihan",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 24.sp,
+                            lineHeight = 29.sp
                         ),
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White,

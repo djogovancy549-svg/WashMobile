@@ -12,8 +12,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +46,10 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,8 +62,6 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -74,10 +79,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -115,6 +123,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 const val ROUTE_HOME = "home"
@@ -222,11 +231,11 @@ fun WashAppRoot() {
         }
     }
 
-    val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMessage) {
-        val msg = snackbarMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearSnackbar()
+        if (snackbarMessage != null) {
+            delay(4500L)
+            viewModel.clearSnackbar()
+        }
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -326,8 +335,7 @@ fun WashAppRoot() {
     val attendanceWindowLabel = "Jam Absen: Pukul ${windowState.startText} s/d ${windowState.endText} WITA"
 
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when {
@@ -711,6 +719,136 @@ fun WashAppRoot() {
                     }
                 }
             }
+
+            if (!snackbarMessage.isNullOrBlank()) {
+                CenteredSystemMessageOverlay(
+                    message = snackbarMessage.orEmpty(),
+                    onDismiss = viewModel::clearSnackbar
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenteredSystemMessageOverlay(
+    message: String,
+    onDismiss: () -> Unit
+) {
+    val badgeTitle = when {
+        message.contains("PIN", ignoreCase = true) || message.contains("dikunci", ignoreCase = true) -> "KEAMANAN SESI"
+        message.contains("Tracking", ignoreCase = true) || message.contains("GPS", ignoreCase = true) -> "PELACAK GPS"
+        message.contains("Sinkron", ignoreCase = true) || message.contains("Google Sheet", ignoreCase = true) -> "SINKRON GOOGLE SHEET"
+        message.contains("Selamat datang", ignoreCase = true) -> "SELAMAT BERTUGAS"
+        else -> "INFORMASI SISTEM"
+    }
+    val skyBlue = Color(0xFF38BDF8)
+    val deepNavy = Color(0xFF0F172A)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.54f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.5.dp, skyBlue.copy(alpha = 0.6f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 380.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .testTag("centered_system_message_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(bottom = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    deepNavy,
+                                    Color(0xFF1E3A8A).copy(alpha = 0.85f),
+                                    MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .padding(top = 18.dp, bottom = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(2.dp, skyBlue),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .width(156.dp)
+                            .height(208.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_message_female_guide),
+                            contentDescription = "Asisten informasi sistem petugas",
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = skyBlue.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, skyBlue.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = badgeTitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = skyBlue,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 20.dp)
+                )
+
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0EA5E9),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .height(48.dp)
+                        .testTag("centered_message_dismiss_button")
+                ) {
+                    Text("Mengerti", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }
@@ -737,3 +875,4 @@ private fun DrawerColoredIcon(
         }
     }
 }
+
